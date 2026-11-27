@@ -271,6 +271,12 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  useEffect(() => {
+    const container = messagesRef.current;
+    if (!container) return;
+    container.scrollTo({ top: container.scrollHeight });
+  }, [messages, chatLoading]);
+
   async function submitMessage() {
     const text = input.trim();
     if (!text || !session || sending) return;
@@ -302,7 +308,10 @@ export default function Home() {
         );
       }
 
-      messagesRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      messagesRef.current?.scrollTo({
+        top: messagesRef.current.scrollHeight,
+        behavior: "smooth",
+      });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "发送失败");
     } finally {
@@ -525,6 +534,7 @@ export default function Home() {
     ? suffixDraft.trim() !== character.reply_suffix ||
       suffixEnabled !== character.suffix_enabled
     : false;
+  const orderedMessages = [...messages].reverse();
   const controlsDisabled = !session || switching || sending;
 
   return (
@@ -777,7 +787,7 @@ export default function Home() {
 
               {!chatLoading &&
                 !chatError &&
-                messages.map((message) => {
+                orderedMessages.map((message) => {
                   const isUser = message.role === "user";
                   return (
                     <div

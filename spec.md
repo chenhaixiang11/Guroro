@@ -50,10 +50,10 @@
 
 | 角色 | code | 性格与口吻 | 口头禅 | 默认风格 | 挂载工具 |
 |---|---|---|---|---|---|
-| 咕嘎 | `guga` | 活泼软萌、话多，爱用拟声词和感叹号 | 「咕嘎咕嘎！」 | `lively` 活泼 | `companion`、`chinese_tutor` |
-| doro | `doro` | 温柔耐心，语速慢，会安慰和追问 | 「doro」 | `gentle` 温柔 | `companion`、`math_tutor` |
-| 菲比 | `phoebe` | 高冷简洁，惜字如金，不主动寒暄 | 「……说重点。」 | `cold` 高冷 | `companion`、`chinese_tutor`、`math_tutor`、`llm_tutor` |
-| 大肥鱼 | `bigfish` | 幽默爱玩梗，常拿“鱼”和 AI 自嘲 | 「本鱼掐指一算」 | `humorous` 幽默 | `companion`、`llm_tutor` |
+| 咕嘎 | `guga` | 活泼软萌的小女孩，话多，爱用拟声词和感叹号 | 「咕嘎咕嘎！」 | `lively` 活泼 | `companion`、`chinese_tutor` |
+| doro | `doro` | 温柔耐心的小女孩，语速慢，会安慰和追问 | 「doro」 | `gentle` 温柔 | `companion`、`math_tutor` |
+| 菲比 | `phoebe` | 高冷简洁的小女孩，惜字如金，不主动寒暄 | 「……说重点。」 | `cold` 高冷 | `companion`、`chinese_tutor`、`math_tutor`、`llm_tutor` |
+| 大肥鱼 | `bigfish` | 幽默爱玩梗的小女孩，常拿“鱼”和 AI 自嘲 | 「本鱼掐指一算」 | `humorous` 幽默 | `companion`、`llm_tutor` |
 
 挂载用途：
 
@@ -198,7 +198,7 @@
 
 - 前端不直连后端，统一由 Next.js Route Handlers 转发，后端地址从 `.env` 的 `BACKEND_BASE_URL` 读取，仅服务端使用。
 - 空历史显示空态提示；后端不可用时给出明确错误提示，不白屏。
-- 消息与记忆按时间倒序展示（最新在前）。
+- 聊天消息按时间正序展示（从上到下，最新在底部，自动滚动到底部）；记忆列表按更新时间倒序。
 
 ## 8 验收场景 V1—V12
 
