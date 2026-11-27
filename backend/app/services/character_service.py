@@ -23,6 +23,19 @@ def _default_suffixes() -> dict[str, str]:
     return defaults
 
 
+@lru_cache(maxsize=None)
+def fallback_replies(code: str) -> dict[str, str]:
+    """人设卡里的离线兜底句式，供 LocalRuleProvider 使用。"""
+    file = CHARACTER_DIR / f"{code}.json"
+    if not file.exists():
+        return {}
+    data = json.loads(file.read_text(encoding="utf-8"))
+    return {
+        str(intent): str(template)
+        for intent, template in data.get("fallback_replies", {}).items()
+    }
+
+
 def _serialize(row) -> dict:
     return {
         "id": row["id"],

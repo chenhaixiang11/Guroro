@@ -58,8 +58,17 @@ def _verb_key(verb: str | None, value: str, disliked: bool = False) -> str | Non
         return "dislike_food" if disliked else "favorite_food"
     key = _classify(value)
     if disliked:
-        return {"favorite_drink": "dislike_drink", "favorite_food": "dislike_food"}.get(key)
-    return key
+        if key:
+            return {"favorite_drink": "dislike_drink", "favorite_food": "dislike_food"}.get(key)
+        return "dislike_other" if _is_preference_value(value) else None
+    if key:
+        return key
+    return "favorite_other" if _is_preference_value(value) else None
+
+
+def _is_preference_value(value: str) -> bool:
+    """词表外的偏好值需至少两个字，且排除代词，避免“我喜欢你”误记。"""
+    return len(value) >= 2 and value not in {"你们", "我们", "他们"}
 
 
 def extract_memories(text: str) -> list[dict]:

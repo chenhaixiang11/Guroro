@@ -95,7 +95,9 @@ def send_message(session_id: int, message: str) -> dict:
         reply = _generate(session, messages)
         tool_result = {"reply": reply}
 
-    reply = apply_style(reply, session["emotion_style"])
+    reply = apply_style(
+        reply, session["emotion_style"], limit_length=not bool(tool_output["answer"])
+    )
     reply = with_reply_suffix(
         reply, session["reply_suffix"], bool(session["suffix_enabled"])
     )

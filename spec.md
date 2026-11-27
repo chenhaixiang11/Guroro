@@ -112,10 +112,14 @@
 | `favorite_food` | 喜欢食物 | 我喜欢吃火锅 |
 | `favorite_color` | 喜欢颜色 | 我最喜欢蓝色 |
 | `favorite_animal` | 喜欢动物 | 我喜欢猫 |
+| `favorite_other` | 喜欢的其他事物（词表外兜底） | 我最喜欢草莓 |
 | `nickname` | 用户昵称 | 我叫小明 |
 | `birthday` | 生日 | 我的生日是 5 月 1 日 |
 | `dislike_drink` | 不喜欢饮品 | 我不喜欢喝咖啡 |
 | `dislike_food` | 不喜欢食物 | 我不喜欢吃香菜 |
+| `dislike_other` | 不喜欢的其他事物（词表外兜底） | 我不喜欢下雨天 |
+
+- 词表外兜底：喜欢句式未命中颜色/动物/饮品/食物时写 `favorite_other`，不喜欢句式同理写 `dislike_other`；值至少两个字，代词不记。同 key 后写覆盖前写。
 
 - 触发句式：`我最喜欢(喝|吃)?X`、`我喜欢(喝|吃)?X`、`我不喜欢(喝|吃)?X`、`我叫X`、`我的生日是X`。
 - 置信度：显式命中固定句式取 `0.9`；`implicit` 预留 `0.6`，本期不写入。
@@ -159,10 +163,13 @@
 | `humorous` | 幽默 | 玩笑式表达、比喻、自嘲，不改变事实 |
 | `lively` | 活泼 | 感叹号多、拟声词、称呼“你呀” |
 
+- 高冷风格额外裁剪到 60 字以内并去掉问句；确定性工具结果不做长度裁剪，保证步骤完整。
+
 ### 5.4 角色口吻约束
 
 - 角色口吻来自人设卡 JSON 的 `persona`、`catchphrase`、`reply_suffix`、`greeting`。
 - 聊天生成必须走 `app/core/providers` 统一接口：默认 `CloudAPIProvider`（GLM-4-Flash），失败回退 `LocalRuleProvider`。
+- `LocalRuleProvider` 的意图兜底句式来自人设卡 `fallback_replies`，代码里不写死角色台词；人设卡缺失该字段时使用通用句式。
 - 业务层不得绕过 Provider 直接拼回复。
 
 ## 6 接口清单

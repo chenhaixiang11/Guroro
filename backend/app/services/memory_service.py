@@ -8,10 +8,12 @@ MEMORY_PHRASES: dict[str, str] = {
     "favorite_food": "你喜欢吃{value}",
     "favorite_color": "你喜欢{value}",
     "favorite_animal": "你喜欢{value}",
+    "favorite_other": "你喜欢{value}",
     "nickname": "你叫{value}",
     "birthday": "你的生日是{value}",
     "dislike_drink": "你不喜欢喝{value}",
     "dislike_food": "你不喜欢吃{value}",
+    "dislike_other": "你不喜欢{value}",
 }
 
 

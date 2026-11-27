@@ -6,6 +6,7 @@
 from typing import Any
 
 from app.core.providers.base import ProviderError
+from app.services.character_service import fallback_replies
 
 # 关键词 → 意图，按顺序匹配，命中即返回
 _INTENT_RULES: list[tuple[str, tuple[str, ...]]] = [
@@ -48,6 +49,11 @@ class LocalRuleProvider:
     def __init__(self, character: dict[str, Any] | None = None) -> None:
         self.character = character or {}
         self.catchphrase = str(self.character.get("catchphrase", "")).strip()
+        # 角色专属句式来自人设卡；缺失时退回通用句式
+        self.replies = dict(self.character.get("fallback_replies") or {})
+        code = str(self.character.get("code", "")).strip()
+        if not self.replies and code:
+            self.replies = fallback_replies(code)
 
     def generate(self, messages: list[dict]) -> str:
         last_user = ""
@@ -59,5 +65,6 @@ class LocalRuleProvider:
             raise ProviderError("没有可回复的用户消息")
 
         intent = _detect_intent(last_user)
-        body = _REPLY_RULES[intent].format(text=_clip(last_user))
+        template = self.replies.get(intent) or _REPLY_RULES[intent]
+        body = template.format(text=_clip(last_user))
         return f"{self.catchphrase}{body}" if self.catchphrase else body

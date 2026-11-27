@@ -47,7 +47,29 @@ _STYLE_SUFFIX: dict[str, str] = {
 }
 
 
-def apply_style(text: str, style: str) -> str:
+def _strip_questions(text: str) -> str:
+    """按句子去掉问句，满足高冷“不追问”。"""
+    sentences = re.split(r"(?<=[。！？!?])", text)
+    kept = [
+        sentence
+        for sentence in sentences
+        if sentence.strip() and not sentence.strip().endswith(("？", "?"))
+    ]
+    return "".join(kept).strip() or "嗯。"
+
+
+def _limit_length(text: str, limit: int) -> str:
+    """按句读裁剪到指定长度，尽量不在句子中间截断。"""
+    if len(text) <= limit:
+        return text
+    clipped = text[:limit]
+    cut = max(clipped.rfind(mark) for mark in "。！？；，")
+    if cut >= limit // 2:
+        return clipped[: cut + 1]
+    return clipped.rstrip("，、；") + "。"
+
+
+def apply_style(text: str, style: str, *, limit_length: bool = True) -> str:
     """纯函数：按风格调整措辞与句长，返回文本中的事实与数值保持不变。"""
     if style not in STYLE_CONFIG:
         raise ValueError(f"情感风格 {style} 不存在")
@@ -61,6 +83,9 @@ def apply_style(text: str, style: str) -> str:
             result = result.replace(word, "")
         result = result.replace("！", "。").replace("!", "。")
         result = re.sub(r"\s+", " ", result).strip()
+        result = _strip_questions(result)
+        if limit_length:
+            result = _limit_length(result, STYLE_CONFIG["cold"]["max_chars"])
         if result and result[-1] not in "。！？…":
             result += "。"
         return result

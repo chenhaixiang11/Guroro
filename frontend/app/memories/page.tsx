@@ -21,6 +21,9 @@ const KEY_LABELS: Record<string, string> = {
   favorite_food: "喜欢的食物",
   dislike_drink: "不喜欢的饮品",
   dislike_food: "不喜欢的食物",
+  favorite_other: "喜欢的其他事物",
+  dislike_other: "不喜欢的其他事物",
+  birthday: "生日",
 };
 
 const SOURCE_LABELS: Record<string, string> = {
