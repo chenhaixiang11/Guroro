@@ -75,57 +75,7 @@
 - 角色口吻只能来自角色 JSON（`backend/app/characters/*.json`），不得在代码里写死台词。
 - 同一角色回复不得出现其他角色的口头禅。
 
-## 4 技术架构与数据设计
-
-### 4.1 技术架构与分层
-
-```
-浏览器（角色卡、聊天页、工具与风格选择、记忆管理）
-   ↓
-前端 Next.js，端口 3000（页面 + Route Handlers 转发）
-   ↓ 后端地址从 .env 的 BACKEND_BASE_URL 读取
-后端 FastAPI，端口 8000（会话、聊天、记忆、工具路由）
-   ↓ 工具路由：按角色挂载的工具 + 会话当前选择，决定走哪个引擎
-   ↓ 四类工具引擎：math_tutor / chinese_tutor / llm_tutor / companion
-   ↓ 风格层：高冷 / 温柔 / 幽默 / 活泼，统一调整所有工具的输出措辞
-   ↓ LLM Provider 抽象层（CloudAPIProvider → 智谱 GLM-4-Flash / LocalRuleProvider 规则兜底）
-SQLite（data/companion.db）
-```
-
-分层职责：
-
-| 层 | 职责 | 不做什么 |
-|---|---|---|
-| 前端页面 + Route Handlers | 渲染四类页面，转发请求到后端，保留状态码与响应结构 | 不直连后端、不判断业务规则 |
-| 后端 API 层（`app/api`） | 参数校验、编排服务、返回统一错误码 | 不写死角色台词、不在接口里写工具 if/else |
-| 服务层（`app/services`） | 会话、聊天、记忆、工具路由与各工具引擎 | 不绕过 Provider 拼回复 |
-| 风格层（`app/core/styles.py`） | 统一调整所有助手输出的措辞 | 不改变事实、数值与工具结果 |
-| Provider 层（`app/core/providers`） | 生成角色回复的统一接口 | 不读数据库、不直接改会话 |
-| 模型层（`app/models`） | 五张表的定义与 SQLite 访问 | 不包含业务判断 |
-| 角色数据（`app/characters/*.json`） | 人设、口头禅、默认风格、挂载工具、开场白 | 不改代码即可新增角色 |
-
-目录约定：
-
-```
-Guroro/                         项目根
-├─ frontend/                    Next.js 前端（端口 3000）
-│  └─ .env                      BACKEND_BASE_URL=http://127.0.0.1:8000
-├─ backend/                     FastAPI 后端（端口 8000）
-│  ├─ app/  main.py、api/、services/、models/、core/、characters/
-│  ├─ data/  companion.db
-│  └─ requirements.txt
-└─ openspec/                    规范与变更（第 10 阶段使用）
-```
-
-设计理由：
-
-- 前端用 Next.js + Route Handlers 转发：Node 生态成熟、可避开跨域、隐藏后端地址。
-- 后端用 FastAPI：自带 `/docs` 在线调试，便于课程验收逐接口核对。
-- 数据库用 SQLite：零配置、单文件，课设规模足够。
-- 聊天默认走 `CloudAPIProvider`（智谱 GLM-4-Flash，OpenAI 兼容、官方免费）；未配置 Key 或调用失败时回退 `LocalRuleProvider` 规则模拟，保证离线可演示。
-- 四类工具做成注册表而非写死分支：角色可自由挂载，新增工具只改注册表一处。
-
-### 4.2 数据表
+## 4 数据与表结构
 
 五张表，均落在 SQLite（`backend/data/companion.db`），数据库路径从配置读取，测试时用临时库覆盖。
 
@@ -287,3 +237,51 @@ Guroro/                         项目根
 2. Provider：统一接口，测试注入 `FakeProvider`，回复固定可断言。
 3. 工具注册表：`TOOL_REGISTRY` 可注入假工具，验证路由命中的是哪一个。
 4. 风格配置：`STYLE_CONFIG` 数据化，测试断言同一句话在不同风格下的输出差异。
+
+## 附录 A 技术架构与分层
+
+```
+浏览器（角色卡、聊天页、工具与风格选择、记忆管理）
+   ↓
+前端 Next.js，端口 3000（页面 + Route Handlers 转发）
+   ↓ 后端地址从 .env 的 BACKEND_BASE_URL 读取
+后端 FastAPI，端口 8000（会话、聊天、记忆、工具路由）
+   ↓ 工具路由：按角色挂载的工具 + 会话当前选择，决定走哪个引擎
+   ↓ 四类工具引擎：math_tutor / chinese_tutor / llm_tutor / companion
+   ↓ 风格层：高冷 / 温柔 / 幽默 / 活泼，统一调整所有工具的输出措辞
+   ↓ LLM Provider 抽象层（CloudAPIProvider → 智谱 GLM-4-Flash / LocalRuleProvider 规则兜底）
+SQLite（data/companion.db）
+```
+
+### A.1 分层职责
+
+| 层 | 职责 | 不做什么 |
+|---|---|---|
+| 前端页面 + Route Handlers | 渲染四类页面，转发请求到后端，保留状态码与响应结构 | 不直连后端、不判断业务规则 |
+| 后端 API 层（`app/api`） | 参数校验、编排服务、返回统一错误码 | 不写死角色台词、不在接口里写工具 if/else |
+| 服务层（`app/services`） | 会话、聊天、记忆、工具路由与各工具引擎 | 不绕过 Provider 拼回复 |
+| 风格层（`app/core/styles.py`） | 统一调整所有助手输出的措辞 | 不改变事实、数值与工具结果 |
+| Provider 层（`app/core/providers`） | 生成角色回复的统一接口 | 不读数据库、不直接改会话 |
+| 模型层（`app/models`） | 五张表的定义与 SQLite 访问 | 不包含业务判断 |
+| 角色数据（`app/characters/*.json`） | 人设、口头禅、默认风格、挂载工具、开场白 | 不改代码即可新增角色 |
+
+### A.2 目录约定
+
+```
+Guroro/                         项目根
+├─ frontend/                    Next.js 前端（端口 3000）
+│  └─ .env                      BACKEND_BASE_URL=http://127.0.0.1:8000
+├─ backend/                     FastAPI 后端（端口 8000）
+│  ├─ app/  main.py、api/、services/、models/、core/、characters/
+│  ├─ data/  companion.db
+│  └─ requirements.txt
+└─ openspec/                    规范与变更（第 10 阶段使用）
+```
+
+### A.3 设计理由
+
+- 前端用 Next.js + Route Handlers 转发：Node 生态成熟、可避开跨域、隐藏后端地址。
+- 后端用 FastAPI：自带 `/docs` 在线调试，便于课程验收逐接口核对。
+- 数据库用 SQLite：零配置、单文件，课设规模足够。
+- 聊天默认走 `CloudAPIProvider`（智谱 GLM-4-Flash，OpenAI 兼容、官方免费）；未配置 Key 或调用失败时回退 `LocalRuleProvider` 规则模拟，保证离线可演示。
+- 四类工具做成注册表而非写死分支：角色可自由挂载，新增工具只改注册表一处。
