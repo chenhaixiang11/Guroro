@@ -13,21 +13,27 @@ class CloudAPIProvider:
         base_url: str | None = None,
         model: str | None = None,
         timeout: float = 60.0,
+        temperature: float | None = None,
     ) -> None:
         self.api_key = api_key or settings.llm_api_key
         self.base_url = (base_url or settings.llm_base_url).rstrip("/")
         self.model = model or settings.llm_model
         self.timeout = timeout
+        self.temperature = temperature
 
     def generate(self, messages: list[dict]) -> str:
         if not self.api_key:
             raise ProviderError("LLM_API_KEY 未配置")
 
+        payload: dict = {"model": self.model, "messages": messages, "stream": False}
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
+
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
-                json={"model": self.model, "messages": messages, "stream": False},
+                json=payload,
                 timeout=self.timeout,
             )
             response.raise_for_status()

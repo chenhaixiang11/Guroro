@@ -51,6 +51,9 @@
     "name": "咕嘎",
     "persona": "活泼软萌、话多，爱用拟声词和感叹号",
     "catchphrase": "咕嘎咕嘎！",
+    "reply_suffix": "咕咕嘎嘎",
+    "default_reply_suffix": "咕咕嘎嘎",
+    "suffix_enabled": true,
     "default_style": "lively",
     "tools": ["companion", "chinese_tutor"],
     "greeting": "咕嘎咕嘎！我是咕嘎，今天想聊点什么呀？"
@@ -314,14 +317,56 @@
 
 ---
 
+## 12 PATCH /api/characters/{id}
+
+修改角色的尾音内容或开关，两个字段至少传一个。
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `reply_suffix` | string | 否 | 尾音内容，`trim` 后最长 20 字符，可为空 |
+| `suffix_enabled` | bool | 否 | 是否在助手回复末尾追加尾音 |
+
+```json
+{ "reply_suffix": "喵", "suffix_enabled": false }
+```
+
+**响应 200**：更新后的角色对象（结构同 `GET /api/characters` 单条）。
+
+**错误**
+
+| 状态码 | 情形 |
+|---|---|
+| 404 | 角色不存在 |
+| 422 | 两个字段都未传 |
+| 422 | `reply_suffix` 超过 20 字符 |
+
+---
+
+## 13 DELETE /api/sessions/{id}
+
+删除会话，同时级联删除该会话的消息与工具调用记录。
+
+**响应 204**：无响应体。
+
+**错误**
+
+| 状态码 | 情形 |
+|---|---|
+| 404 | 会话不存在 |
+
+---
+
 ## 附：接口与功能对应
 
 | 功能 | 接口 |
 |---|---|
 | F1 角色展示与选择 | `GET /api/characters` |
-| F2 会话管理 | `POST /api/sessions`、`GET /api/sessions`、`GET /api/sessions/{id}/messages` |
+| F2 会话管理 | `POST /api/sessions`、`GET /api/sessions`、`GET /api/sessions/{id}/messages`、`DELETE /api/sessions/{id}` |
 | F3 聊天对话 | `POST /api/chat` |
 | F4 记忆提取与注入 | `POST /api/chat`（内部流程）、`POST /api/sessions`（开场白注入） |
 | F5 记忆查看/删除/清空 | `GET /api/memories`、`DELETE /api/memories/{id}`、`DELETE /api/memories` |
 | F6 工具引擎与路由 | `GET /api/tools`、`POST /api/chat` |
 | F7 风格与切换 | `GET /api/tools`、`PATCH /api/sessions/{id}` |
+| 尾音设置 | `GET /api/characters`、`PATCH /api/characters/{id}` |

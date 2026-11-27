@@ -1,26 +1,37 @@
 @import "tailwindcss";
 
+/* DeepSeek 蓝 · 简洁可爱主题色板 */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --brand: #4d6bfe;
+  --brand-strong: #3b55d9;
+  --brand-soft: #edf2ff;
+  --page: #f6f8ff;
+  --card: #ffffff;
+  --line: #e4eafb;
+  --ink: #202433;
+  --muted: #7c8499;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --font-sans: var(--font-geist-sans), "PingFang SC", "Microsoft YaHei",
+    "Segoe UI", sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background-color: var(--brand-soft);
+  color: var(--brand-strong);
 }

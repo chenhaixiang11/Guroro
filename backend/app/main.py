@@ -2,7 +2,9 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.api.routes import router
 from app.models.database import init_db
@@ -16,3 +18,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="有记忆的虚拟伙伴", lifespan=lifespan)
 app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """把 FastAPI 默认的错误列表压平成一条可读字符串，与 api.md 约定一致。"""
+    messages = []
+    for error in exc.errors():
+        field = ".".join(str(part) for part in error["loc"] if part != "body")
+        messages.append(f"{field}: {error['msg']}" if field else error["msg"])
+    return JSONResponse(status_code=422, content={"detail": "；".join(messages)})

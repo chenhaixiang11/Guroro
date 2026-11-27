@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS characters (
     name TEXT NOT NULL,
     persona TEXT NOT NULL,
     catchphrase TEXT NOT NULL,
+    reply_suffix TEXT NOT NULL DEFAULT '',
+    suffix_enabled INTEGER NOT NULL DEFAULT 1,
     default_style TEXT NOT NULL,
     tools TEXT NOT NULL,
     greeting TEXT NOT NULL
@@ -91,7 +93,36 @@ def init_db() -> None:
     db_path().parent.mkdir(parents=True, exist_ok=True)
     with connection() as conn:
         conn.executescript(SCHEMA)
+        _migrate_characters(conn)
         _seed_characters(conn)
+
+
+def _migrate_characters(conn: sqlite3.Connection) -> None:
+    """老库补上口癖字段；仅在新增字段时用角色卡初始值填充，之后以数据库为准。"""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(characters)")}
+    added = False
+    if "reply_suffix" not in columns:
+        conn.execute(
+            "ALTER TABLE characters ADD COLUMN reply_suffix TEXT NOT NULL DEFAULT ''"
+        )
+        added = True
+    if "suffix_enabled" not in columns:
+        conn.execute(
+            "ALTER TABLE characters ADD COLUMN suffix_enabled INTEGER NOT NULL DEFAULT 1"
+        )
+        added = True
+    if not added:
+        return
+
+    for code in CHARACTER_ORDER:
+        file = CHARACTER_DIR / f"{code}.json"
+        if not file.exists():
+            continue
+        data = json.loads(file.read_text(encoding="utf-8"))
+        conn.execute(
+            "UPDATE characters SET reply_suffix = ? WHERE code = ? AND reply_suffix = ''",
+            (data.get("reply_suffix", ""), code),
+        )
 
 
 def _seed_characters(conn: sqlite3.Connection) -> None:
@@ -104,14 +135,16 @@ def _seed_characters(conn: sqlite3.Connection) -> None:
         conn.execute(
             """
             INSERT INTO characters
-                (code, name, persona, catchphrase, default_style, tools, greeting)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (code, name, persona, catchphrase, reply_suffix, suffix_enabled,
+                 default_style, tools, greeting)
+            VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
             """,
             (
                 data["code"],
                 data["name"],
                 data["persona"],
                 data["catchphrase"],
+                data.get("reply_suffix", ""),
                 data["default_style"],
                 json.dumps(data["tools"], ensure_ascii=False),
                 data["greeting"],

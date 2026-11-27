@@ -23,6 +23,7 @@
 6. 会话管理与多轮上下文。
 7. 接入智谱 GLM-4-Flash（OpenAI 兼容接口、官方长期免费）作为云端 Provider，调用失败时回退规则 Provider。
 8. 主流程可完整跑通：选角色 → 选工具与风格 → 聊天 → 记住偏好 → 新会话续聊。
+9. 尾音功能：每个角色有句尾尾音，可在聊天页右上角弹窗修改内容、关闭或恢复默认；关闭后助手回复不再追加。
 
 ### 2.2 本期不做
 
@@ -50,7 +51,7 @@
 | 角色 | code | 性格与口吻 | 口头禅 | 默认风格 | 挂载工具 |
 |---|---|---|---|---|---|
 | 咕嘎 | `guga` | 活泼软萌、话多，爱用拟声词和感叹号 | 「咕嘎咕嘎！」 | `lively` 活泼 | `companion`、`chinese_tutor` |
-| doro | `doro` | 温柔耐心，语速慢，会安慰和追问 | 「慢慢来就好~」 | `gentle` 温柔 | `companion`、`math_tutor` |
+| doro | `doro` | 温柔耐心，语速慢，会安慰和追问 | 「doro」 | `gentle` 温柔 | `companion`、`math_tutor` |
 | 菲比 | `phoebe` | 高冷简洁，惜字如金，不主动寒暄 | 「……说重点。」 | `cold` 高冷 | `companion`、`chinese_tutor`、`math_tutor`、`llm_tutor` |
 | 大肥鱼 | `bigfish` | 幽默爱玩梗，常拿“鱼”和 AI 自嘲 | 「本鱼掐指一算」 | `humorous` 幽默 | `companion`、`llm_tutor` |
 
@@ -63,12 +64,16 @@
 
 分配理由：咕嘎软萌话多，适合讲语文；doro 温柔耐心，适合数学分步讲解；菲比高冷又多工具，形成反差记忆点；大肥鱼本来就是 AI 梗角色，讲大模型最贴人设。重点仍在情感陪伴，四类工具是它的延伸能力。
 
-默认开场白：
+每条助手回复末尾会追加角色的「尾音」。尾音存于 `characters.reply_suffix`，由 `suffix_enabled` 控制开关，可在聊天页右上角弹窗修改或恢复默认；人设卡提供初始值：咕嘎「咕咕嘎嘎」、doro「doro」、菲比「非比揪比」、大肥鱼「哦鲸鲸」。
 
-- 咕嘎：「咕嘎咕嘎！我是咕嘎，今天想聊点什么呀？」
-- doro：「慢慢来就好~ 我是 doro，今天过得怎么样？」
-- 菲比：「……说重点。我是菲比，有事直说。」
-- 大肥鱼：「本鱼掐指一算，你今天肯定想找鱼聊天。」
+默认开场白（云端不可用时兜底）：
+
+- 咕嘎：「我是咕嘎，今天想聊点什么呀？」
+- doro：「我是 doro，今天过得怎么样？」
+- 菲比：「我是菲比，有事直说。」
+- 大肥鱼：「你今天肯定想找鱼聊天。」
+
+正常进入聊天时，后端结合角色人设、当前风格、当前时段与最近 2 条记忆，由 Provider 动态生成开场白；仅云端不可用时回退上面的默认开场白。
 
 约束：
 
@@ -81,7 +86,7 @@
 
 | 表 | 字段与约束 |
 |---|---|
-| `characters` | `id` PK、`code` UNIQUE、`name`、`persona`、`catchphrase`、`default_style`、`tools`（JSON 数组，挂载一个或多个工具）、`greeting`；四角色种子数据 |
+| `characters` | `id` PK、`code` UNIQUE、`name`、`persona`、`catchphrase`、`reply_suffix`（尾音文字）、`suffix_enabled`（是否启用尾音）、`default_style`、`tools`（JSON 数组，挂载一个或多个工具）、`greeting`；四角色种子数据 |
 | `sessions` | `id` PK、`character_id` FK→characters、`active_tool`（当前工具）、`emotion_style`（当前风格）、`title`、`created_at`、`updated_at`；一个会话绑定一个角色 |
 | `messages` | `id` PK、`session_id` FK→sessions、`role`（`user`/`assistant`）、`content`、`tool_code`、`created_at`；多轮上下文 |
 | `memories` | `id` PK、`key` UNIQUE、`value`、`source`（显式 `explicit` / 隐式 `implicit`）、`confidence`、`created_at`、`updated_at`；同 key 覆盖 |
@@ -156,22 +161,24 @@
 
 ### 5.4 角色口吻约束
 
-- 角色口吻来自人设卡 JSON 的 `persona`、`catchphrase`、`greeting`。
+- 角色口吻来自人设卡 JSON 的 `persona`、`catchphrase`、`reply_suffix`、`greeting`。
 - 聊天生成必须走 `app/core/providers` 统一接口：默认 `CloudAPIProvider`（GLM-4-Flash），失败回退 `LocalRuleProvider`。
 - 业务层不得绕过 Provider 直接拼回复。
 
 ## 6 接口清单
 
-详细请求/响应/错误码见 `api.md`，本期共 11 个接口：
+详细请求/响应/错误码见 `api.md`，本期共 13 个接口：
 
 | 方法与路径 | 功能 |
 |---|---|
 | `GET /health` | 健康检查，返回 `{"status":"ok"}` |
 | `GET /api/characters` | 四个角色，含人设、默认风格、挂载工具 |
 | `GET /api/tools` | 四类工具与四种风格 |
+| `PATCH /api/characters/{id}` | 修改角色尾音内容或开关 |
 | `POST /api/sessions` | 新建会话，返回会话 id 与开场白 |
 | `GET /api/sessions` | 历史会话列表，含当前工具与风格 |
 | `GET /api/sessions/{id}/messages` | 会话全部消息 |
+| `DELETE /api/sessions/{id}` | 删除会话及其消息 |
 | `PATCH /api/sessions/{id}` | 切换当前工具或风格 |
 | `POST /api/chat` | 发送消息，返回 `{reply, tool_code, memory_updated}` |
 | `GET /api/memories` | 全部偏好记忆 |
@@ -182,8 +189,8 @@
 
 | 页面 | 内容 | 状态 |
 |---|---|---|
-| 角色卡首页 `/` | 四张角色卡：人设、口头禅、默认风格、挂载工具；点击进入聊天 | 加载 / 空 / 失败 |
-| 聊天页 | 消息流、输入框、发送按钮、当前工具与风格显示 | 加载 / 空历史空态 / 发送中 / 失败 |
+| 聊天主界面 `/` | 左侧角色栏（头像、名字、口头禅）+「最近聊天」历史会话（点击恢复、可删除）、记忆入口，右侧默认打开第一个角色的聊天；工具与风格切换、消息流、输入框、右上角尾音设置弹窗 | 加载 / 空历史空态 / 发送中 / 失败 / 移动端顶部角色条 |
+| 旧聊天入口 `/chat` | 自动跳转到 `/?character=code`，保留所选角色 | — |
 | 工具与风格选择 | 只展示该角色已挂载工具；四种风格可选；未选角色时禁用 | 可用 / 禁用 |
 | 记忆管理 | 记忆列表、单条删除、全部清空 | 加载 / 空 / 失败 |
 
