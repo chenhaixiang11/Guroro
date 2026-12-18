@@ -6,18 +6,23 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.api.auth import router as auth_router
 from app.api.routes import router
+from app.core.config import settings
 from app.models.database import init_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.secret_key:
+        raise RuntimeError("SECRET_KEY 未配置：请在 backend/.env 中设置 SECRET_KEY")
     init_db()
     yield
 
 
 app = FastAPI(title="有记忆的虚拟伙伴", lifespan=lifespan)
 app.include_router(router)
+app.include_router(auth_router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useEffect,
   useRef,
@@ -10,6 +11,9 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { CharacterAvatar } from "@/components/character-avatar";
+import { UserBadge } from "@/components/user-badge";
+import { authFetch, getToken } from "@/lib/auth";
 import { STYLE_LABELS, TOOL_LABELS } from "@/lib/labels";
 
 type Character = {
@@ -24,6 +28,7 @@ type Character = {
   default_style: string;
   tools: string[];
   greeting: string;
+  avatar_url: string | null;
 };
 
 type ToolInfo = { code: string; name: string; description: string };
@@ -79,7 +84,7 @@ function formatHistoryTime(value: string) {
 }
 
 async function fetchMessages(sessionId: number): Promise<ChatMessage[]> {
-  const response = await fetch(`/api/sessions/${sessionId}/messages`);
+  const response = await authFetch(`/api/sessions/${sessionId}/messages`);
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data?.detail ?? "加载消息失败");
@@ -88,9 +93,16 @@ async function fetchMessages(sessionId: number): Promise<ChatMessage[]> {
 }
 
 export default function Home() {
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!getToken()) router.replace("/login");
+  }, [router]);
+
   const [phase, setPhase] = useState<"loading" | "error" | "ready">("loading");
   const [bootError, setBootError] = useState("");
   const [bootKey, setBootKey] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   const [characters, setCharacters] = useState<Character[]>([]);
   const [tools, setTools] = useState<ToolInfo[]>([]);
@@ -99,6 +111,9 @@ export default function Home() {
   const [deletingSessionId, setDeletingSessionId] = useState<number | null>(
     null,
   );
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
   const [activeCode, setActiveCode] = useState("");
 
   const [session, setSession] = useState<Session | null>(null);
@@ -106,6 +121,9 @@ export default function Home() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
   const [chatKey, setChatKey] = useState(0);
+  const [draftTool, setDraftTool] = useState("");
+  const [draftStyle, setDraftStyle] = useState("");
+  const [historyReady, setHistoryReady] = useState(false);
 
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -119,14 +137,20 @@ export default function Home() {
   const [suffixSaving, setSuffixSaving] = useState(false);
 
   const bootedRef = useRef(false);
-  const sessionCacheRef = useRef<Record<string, Session>>({});
-  const sessionPromiseRef = useRef<Record<string, Promise<Session>>>({});
+  const historyRef = useRef<HistorySession[]>([]);
+  const pendingSessionRef = useRef<HistorySession | null>(null);
+  const loadSeqRef = useRef(0);
   const activeCodeRef = useRef("");
   const messagesRef = useRef<HTMLDivElement | null>(null);
 
   activeCodeRef.current = activeCode;
 
   const character = characters.find((item) => item.code === activeCode) ?? null;
+  // 自定义角色本人可改尾音；内置角色仅管理员可改
+  const suffixEditable = Boolean(
+    character &&
+      (character.code.startsWith("custom_") || isAdmin),
+  );
   const characterRef = useRef<Character | null>(null);
   characterRef.current = character;
 
@@ -140,8 +164,8 @@ export default function Home() {
 
       try {
         const [charactersResponse, toolsResponse] = await Promise.all([
-          fetch("/api/characters"),
-          fetch("/api/tools"),
+          authFetch("/api/characters"),
+          authFetch("/api/tools"),
         ]);
         const charactersData = await charactersResponse.json();
         const toolsData = await toolsResponse.json();
@@ -181,89 +205,128 @@ export default function Home() {
     void boot();
   }, [bootKey]);
 
-  async function refreshHistory() {
+  async function refreshHistory(): Promise<HistorySession[]> {
     try {
-      const response = await fetch("/api/sessions");
+      const response = await authFetch("/api/sessions");
       const data = await response.json();
       if (response.ok && Array.isArray(data)) {
+        historyRef.current = data;
         setHistory(data);
+        return data;
       }
     } catch {
       // 历史列表加载失败不打断聊天
     }
+    return historyRef.current;
   }
 
   useEffect(() => {
-    void refreshHistory();
+    void refreshHistory().finally(() => setHistoryReady(true));
   }, []);
 
-  async function getSession(target: Character): Promise<Session> {
-    const cached = sessionCacheRef.current[target.code];
-    if (cached) return cached;
-
-    if (!sessionPromiseRef.current[target.code]) {
-      sessionPromiseRef.current[target.code] = (async () => {
-        const response = await fetch("/api/sessions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ character_id: target.id }),
-        });
+  useEffect(() => {
+    async function loadMe() {
+      try {
+        const response = await authFetch("/api/auth/me", { cache: "no-store" });
+        if (!response.ok) return;
         const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data?.detail ?? "创建会话失败");
-        }
-        const created: Session = {
-          id: data.id,
-          active_tool: data.active_tool,
-          emotion_style: data.emotion_style,
-        };
-        sessionCacheRef.current[target.code] = created;
-        void refreshHistory();
-        return created;
-      })().finally(() => {
-        delete sessionPromiseRef.current[target.code];
-      });
+        setIsAdmin(Boolean(data?.is_admin));
+      } catch {
+        // 身份加载失败时按普通用户处理
+      }
     }
+    void loadMe();
+  }, []);
 
-    return sessionPromiseRef.current[target.code];
+  function beginDraft(target: Character) {
+    loadSeqRef.current += 1;
+    setSession(null);
+    setMessages([
+      {
+        id: -1,
+        role: "assistant",
+        content: target.greeting,
+        tool_code: null,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+    setDraftTool(target.tools[0] ?? "companion");
+    setDraftStyle(target.default_style);
+    setChatLoading(false);
+    setChatError("");
+    setActionError("");
+    setNotice("");
+    setInput("");
+    setSuffixDraft(target.reply_suffix);
+    setSuffixEnabled(target.suffix_enabled);
+  }
+
+  function startNewChat() {
+    if (sending || !characterRef.current) return;
+    pendingSessionRef.current = null;
+    beginDraft(characterRef.current);
+  }
+
+  async function loadConversation(item: HistorySession, target: Character) {
+    const seq = ++loadSeqRef.current;
+    setChatLoading(true);
+    setChatError("");
+    setActionError("");
+    setNotice("");
+    setInput("");
+
+    try {
+      const loaded = await fetchMessages(item.id);
+      if (seq !== loadSeqRef.current || activeCodeRef.current !== target.code) {
+        return;
+      }
+      setSession({
+        id: item.id,
+        active_tool: item.active_tool,
+        emotion_style: item.emotion_style,
+      });
+      setDraftTool(item.active_tool);
+      setDraftStyle(item.emotion_style);
+      setMessages(loaded);
+      setSuffixDraft(target.reply_suffix);
+      setSuffixEnabled(target.suffix_enabled);
+    } catch (error) {
+      if (seq !== loadSeqRef.current || activeCodeRef.current !== target.code) {
+        return;
+      }
+      setChatError(
+        error instanceof Error ? error.message : "进入聊天失败",
+      );
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setChatLoading(false);
+      }
+    }
   }
 
   useEffect(() => {
+    if (!historyReady) return;
     const target = characterRef.current;
     if (!target) return;
-    const current: Character = target;
-    const code = current.code;
 
-    async function loadChat() {
-      setChatLoading(true);
-      setChatError("");
-      setActionError("");
-      setNotice("");
-      setInput("");
-
-      try {
-        const activeSession = await getSession(current);
-        const loaded = await fetchMessages(activeSession.id);
-        if (activeCodeRef.current !== code) return;
-
-        setSession(activeSession);
-        setMessages(loaded);
-        setSuffixDraft(current.reply_suffix);
-        setSuffixEnabled(current.suffix_enabled);
-      } catch (error) {
-        if (activeCodeRef.current !== code) return;
-        setChatError(
-          error instanceof Error ? error.message : "进入聊天失败",
-        );
-      } finally {
-        if (activeCodeRef.current === code) {
-          setChatLoading(false);
-        }
-      }
+    const pending = pendingSessionRef.current;
+    let chosen: HistorySession | null = null;
+    if (pending && pending.character_id === target.id) {
+      chosen = pending;
+      pendingSessionRef.current = null;
+    } else {
+      chosen =
+        historyRef.current.find(
+          (item) => item.character_id === target.id,
+        ) ?? null;
     }
 
-    void loadChat();
-  }, [activeCode, chatKey]);
+    if (chosen) {
+      void loadConversation(chosen, target);
+    } else {
+      beginDraft(target);
+    }
+  }, [activeCode, chatKey, historyReady]);
 
   useEffect(() => {
     if (!notice) return;
@@ -279,17 +342,43 @@ export default function Home() {
 
   async function submitMessage() {
     const text = input.trim();
-    if (!text || !session || sending) return;
+    const target = characterRef.current;
+    if (!text || !target || sending) return;
 
     setSending(true);
     setActionError("");
     setNotice("");
 
+    let activeSession = session;
+
     try {
-      const response = await fetch("/api/chat", {
+      if (!activeSession) {
+        // 懒创建：发送第一条消息时才真正写库
+        const createdResponse = await authFetch("/api/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            character_id: target.id,
+            tool_code: draftTool || undefined,
+            emotion_style: draftStyle || undefined,
+          }),
+        });
+        const created = await createdResponse.json();
+        if (!createdResponse.ok) {
+          throw new Error(created?.detail ?? "创建会话失败");
+        }
+        activeSession = {
+          id: created.id,
+          active_tool: created.active_tool,
+          emotion_style: created.emotion_style,
+        };
+        setSession(activeSession);
+      }
+
+      const response = await authFetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ session_id: session.id, message: text }),
+        body: JSON.stringify({ session_id: activeSession.id, message: text }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -297,7 +386,7 @@ export default function Home() {
       }
 
       setInput("");
-      setMessages(await fetchMessages(session.id));
+      setMessages(await fetchMessages(activeSession.id));
       void refreshHistory();
 
       if (Array.isArray(data.memory_updated) && data.memory_updated.length) {
@@ -323,13 +412,20 @@ export default function Home() {
     tool_code?: string;
     emotion_style?: string;
   }) {
-    if (!session || switching) return;
+    if (switching) return;
+
+    if (!session) {
+      // 草稿状态下先记在本地，等第一条消息时一起提交
+      if (patch.tool_code) setDraftTool(patch.tool_code);
+      if (patch.emotion_style) setDraftStyle(patch.emotion_style);
+      return;
+    }
 
     setSwitching(true);
     setActionError("");
 
     try {
-      const response = await fetch(`/api/sessions/${session.id}`, {
+      const response = await authFetch(`/api/sessions/${session.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patch),
@@ -338,15 +434,11 @@ export default function Home() {
       if (!response.ok) {
         throw new Error(data?.detail ?? "切换失败");
       }
-      const updated = {
+      setSession({
         ...session,
         active_tool: data.active_tool,
         emotion_style: data.emotion_style,
-      };
-      setSession(updated);
-      if (character) {
-        sessionCacheRef.current[character.code] = updated;
-      }
+      });
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "切换失败");
     } finally {
@@ -362,11 +454,7 @@ export default function Home() {
     );
     if (!target) return;
 
-    sessionCacheRef.current[target.code] = {
-      id: item.id,
-      active_tool: item.active_tool,
-      emotion_style: item.emotion_style,
-    };
+    pendingSessionRef.current = item;
 
     if (activeCode === target.code) {
       setChatKey((key) => key + 1);
@@ -382,7 +470,7 @@ export default function Home() {
     setActionError("");
 
     try {
-      const response = await fetch(`/api/sessions/${item.id}`, {
+      const response = await authFetch(`/api/sessions/${item.id}`, {
         method: "DELETE",
       });
       if (!response.ok) {
@@ -390,22 +478,27 @@ export default function Home() {
         throw new Error(data?.detail ?? "删除会话失败");
       }
 
-      const target = characters.find(
-        (entry) => entry.id === item.character_id,
+      const remaining = historyRef.current.filter(
+        (entry) => entry.id !== item.id,
       );
-      if (target) {
-        const cached = sessionCacheRef.current[target.code];
-        if (cached?.id === item.id) {
-          delete sessionCacheRef.current[target.code];
-        }
-      }
-
-      setHistory((prev) => prev.filter((entry) => entry.id !== item.id));
+      historyRef.current = remaining;
+      setHistory(remaining);
 
       if (session?.id === item.id) {
-        setSession(null);
-        setMessages([]);
-        setChatKey((key) => key + 1);
+        const next = remaining[0];
+        if (next) {
+          const nextCharacter = characters.find(
+            (entry) => entry.id === next.character_id,
+          );
+          pendingSessionRef.current = next;
+          if (nextCharacter && nextCharacter.code !== activeCode) {
+            setActiveCode(nextCharacter.code);
+          } else {
+            setChatKey((key) => key + 1);
+          }
+        } else if (characterRef.current) {
+          beginDraft(characterRef.current);
+        }
       }
 
       setNotice("已删除会话");
@@ -418,6 +511,57 @@ export default function Home() {
     }
   }
 
+  function startRename(item: HistorySession) {
+    if (renameSaving || deletingSessionId !== null || sending) return;
+    setRenamingId(item.id);
+    setRenameValue(item.title || `和 ${item.character_name} 的聊天`);
+    setActionError("");
+  }
+
+  async function saveRename(item: HistorySession) {
+    if (renameSaving) return;
+
+    const title = renameValue.trim();
+    if (!title) {
+      setActionError("会话名称不能为空");
+      return;
+    }
+    if (title === item.title) {
+      setRenamingId(null);
+      return;
+    }
+
+    setRenameSaving(true);
+    setActionError("");
+
+    try {
+      const response = await authFetch(`/api/sessions/${item.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.detail ?? "修改会话名称失败");
+      }
+
+      const data = await response.json();
+      const next = historyRef.current.map((entry) =>
+        entry.id === item.id ? { ...entry, title: data.title ?? title } : entry,
+      );
+      historyRef.current = next;
+      setHistory(next);
+      setRenamingId(null);
+      setNotice("已修改会话名称");
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "修改会话名称失败",
+      );
+    } finally {
+      setRenameSaving(false);
+    }
+  }
+
   async function saveSuffix() {
     if (!character || suffixSaving) return;
 
@@ -425,7 +569,7 @@ export default function Home() {
     setActionError("");
 
     try {
-      const response = await fetch(`/api/characters/${character.id}`, {
+      const response = await authFetch(`/api/characters/${character.id}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -516,6 +660,12 @@ export default function Home() {
           >
             重新加载
           </button>
+          <Link
+            href="/characters"
+            className="mt-3 block text-sm text-brand-strong underline-offset-4 hover:underline"
+          >
+            去角色管理新建角色
+          </Link>
         </div>
       </div>
     );
@@ -524,26 +674,32 @@ export default function Home() {
   const mountedTools = character
     ? tools.filter((tool) => character.tools.includes(tool.code))
     : [];
-  const avatar = character ? `/characters/${character.code}.jpg` : "";
-  const activeStyleName = session
-    ? (styles.find((style) => style.code === session.emotion_style)?.name ??
-      STYLE_LABELS[session.emotion_style] ??
-      session.emotion_style)
+  const activeStyleCode = session?.emotion_style ?? draftStyle;
+  const activeToolCode = session?.active_tool ?? draftTool;
+  const activeStyleName = activeStyleCode
+    ? (styles.find((style) => style.code === activeStyleCode)?.name ??
+      STYLE_LABELS[activeStyleCode] ??
+      activeStyleCode)
     : "";
   const suffixDirty = character
     ? suffixDraft.trim() !== character.reply_suffix ||
       suffixEnabled !== character.suffix_enabled
     : false;
   const orderedMessages = [...messages].reverse();
-  const controlsDisabled = !session || switching || sending;
+  const controlsDisabled = switching || sending;
 
   return (
     <div className="flex h-dvh w-full flex-col md:flex-row">
       <aside className="flex w-full shrink-0 flex-col border-line bg-card md:h-dvh md:w-60 md:border-r">
         <div className="flex items-center gap-2.5 px-4 py-4">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand text-base font-semibold text-white">
-            G
-          </span>
+          <Image
+            src="/guroro.png"
+            alt="Guroro"
+            width={40}
+            height={40}
+            unoptimized
+            className="h-10 w-10 shrink-0 rounded-2xl border border-line object-cover"
+          />
           <div>
             <p className="text-sm font-semibold text-ink">Guroro 伙伴</p>
             <p className="text-[11px] text-muted">会被记住的聊天</p>
@@ -565,13 +721,7 @@ export default function Home() {
                     : "hover:bg-page disabled:opacity-60"
                 }`}
               >
-                <Image
-                  src={`/characters/${item.code}.jpg`}
-                  alt={`${item.name} 头像`}
-                  width={40}
-                  height={40}
-                  className="h-10 w-10 shrink-0 rounded-full border border-line bg-brand-soft object-cover"
-                />
+                <CharacterAvatar character={item} size={40} />
                 <div className="hidden min-w-0 md:block">
                   <p
                     className={`text-sm font-medium ${
@@ -590,6 +740,14 @@ export default function Home() {
         </div>
 
         <div className="flex min-h-0 flex-col border-t border-line px-2 pt-2 md:flex-1 md:pt-3">
+          <button
+            type="button"
+            onClick={startNewChat}
+            disabled={sending}
+            className="mb-2 flex items-center justify-center rounded-xl border border-line px-2 py-2 text-xs font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong disabled:opacity-60"
+          >
+            ＋ 新对话
+          </button>
           <p className="px-2 pb-1 text-[11px] font-medium text-muted">
             最近聊天
           </p>
@@ -608,52 +766,109 @@ export default function Home() {
                     activeItem ? "bg-brand-soft" : "hover:bg-page"
                   }`}
                 >
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => openHistory(item)}
-                    className="w-full rounded-xl px-2.5 py-2 pr-8 text-left disabled:opacity-60"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`truncate text-xs font-medium ${
-                          activeItem ? "text-brand-strong" : "text-ink"
-                        }`}
+                  {renamingId === item.id ? (
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveRename(item);
+                      }}
+                      className="px-2.5 py-2"
+                    >
+                      <input
+                        autoFocus
+                        value={renameValue}
+                        maxLength={30}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") setRenamingId(null);
+                        }}
+                        className="w-full rounded-lg border border-line bg-page px-2 py-1 text-xs text-ink outline-none focus:border-brand"
+                      />
+                      <div className="mt-1 flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setRenamingId(null)}
+                          className="rounded-full px-2 py-0.5 text-[11px] text-muted hover:bg-page"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={renameSaving}
+                          className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-medium text-white disabled:opacity-50"
+                        >
+                          {renameSaving ? "保存中…" : "保存"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={sending}
+                        onClick={() => openHistory(item)}
+                        className="w-full rounded-xl px-2.5 py-2 pr-14 text-left disabled:opacity-60"
                       >
-                        {item.character_name}
-                      </span>
-                      <span className="shrink-0 text-[10px] text-muted">
-                        {formatHistoryTime(item.updated_at)}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-muted">
-                      {toolLabel} ·{" "}
-                      {STYLE_LABELS[item.emotion_style] ??
-                        item.emotion_style}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`删除与${item.character_name}的会话`}
-                    title="删除会话"
-                    disabled={deletingSessionId === item.id || sending}
-                    onClick={() => void removeHistory(item)}
-                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full text-xs text-muted transition-colors hover:bg-red-50 hover:text-red-500 disabled:opacity-40"
-                  >
-                    ×
-                  </button>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`truncate text-xs font-medium ${
+                              activeItem ? "text-brand-strong" : "text-ink"
+                            }`}
+                          >
+                            {item.title || `和 ${item.character_name} 的聊天`}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-muted">
+                            {formatHistoryTime(item.updated_at)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-muted">
+                          {item.character_name} · {toolLabel} ·{" "}
+                          {STYLE_LABELS[item.emotion_style] ??
+                            item.emotion_style}
+                        </p>
+                      </button>
+                      <div className="absolute right-1 top-1 flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          aria-label={`修改与${item.character_name}的会话名称`}
+                          title="修改会话名称"
+                          disabled={deletingSessionId === item.id || sending}
+                          onClick={() => startRename(item)}
+                          className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] text-muted transition-colors hover:bg-brand-soft hover:text-brand-strong disabled:opacity-40"
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`删除与${item.character_name}的会话`}
+                          title="删除会话"
+                          disabled={deletingSessionId === item.id || sending}
+                          onClick={() => void removeHistory(item)}
+                          className="flex h-5 w-5 items-center justify-center rounded-full text-xs text-muted transition-colors hover:bg-red-50 hover:text-red-500 disabled:opacity-40"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
 
-        <div className="hidden border-t border-line p-3 md:block">
+        <div className="flex gap-2 border-t border-line p-3">
+          <Link
+            href="/characters"
+            className="flex flex-1 items-center justify-center rounded-full border border-line px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong"
+          >
+            角色管理
+          </Link>
           <Link
             href="/memories"
-            className="flex items-center justify-center rounded-full border border-line px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong"
+            className="flex flex-1 items-center justify-center rounded-full border border-line px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong"
           >
-            记忆
+            永久记忆
           </Link>
         </div>
       </aside>
@@ -662,13 +877,7 @@ export default function Home() {
         {character && (
           <>
             <header className="flex items-center gap-3 pb-3">
-              <Image
-                src={avatar}
-                alt={`${character.name} 头像`}
-                width={44}
-                height={44}
-                className="h-11 w-11 shrink-0 rounded-full border border-line bg-brand-soft object-cover"
-              />
+              <CharacterAvatar character={character} size={44} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-lg font-semibold text-ink">
@@ -684,18 +893,21 @@ export default function Home() {
                   {character.catchphrase}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSuffixOpen(true)}
-                className="shrink-0 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong"
-              >
-                <span
-                  className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${
-                    suffixEnabled ? "bg-brand" : "bg-muted"
-                  }`}
-                />
-                尾音
-              </button>
+              {suffixEditable && (
+                <button
+                  type="button"
+                  onClick={() => setSuffixOpen(true)}
+                  className="shrink-0 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-brand-soft hover:text-brand-strong"
+                >
+                  <span
+                    className={`mr-1 inline-block h-1.5 w-1.5 rounded-full ${
+                      suffixEnabled ? "bg-brand" : "bg-muted"
+                    }`}
+                  />
+                  尾音
+                </button>
+              )}
+              <UserBadge />
             </header>
 
             <div className="rounded-2xl border border-line bg-card px-3 py-3">
@@ -711,7 +923,7 @@ export default function Home() {
                       void switchSession({ tool_code: tool.code })
                     }
                     className={
-                      session?.active_tool === tool.code
+                      activeToolCode === tool.code
                         ? "rounded-full bg-brand px-3 py-1 text-xs font-medium text-white"
                         : "rounded-full border border-line px-3 py-1 text-xs text-muted transition-colors hover:border-brand hover:text-brand disabled:opacity-60"
                     }
@@ -731,7 +943,7 @@ export default function Home() {
                       void switchSession({ emotion_style: style.code })
                     }
                     className={
-                      session?.emotion_style === style.code
+                      activeStyleCode === style.code
                         ? "rounded-full bg-brand px-3 py-1 text-xs font-medium text-white"
                         : "rounded-full border border-line px-3 py-1 text-xs text-muted transition-colors hover:border-brand hover:text-brand disabled:opacity-60"
                     }
@@ -796,14 +1008,8 @@ export default function Home() {
                         isUser ? "justify-end" : "justify-start"
                       }`}
                     >
-                      {!isUser && (
-                        <Image
-                          src={avatar}
-                          alt=""
-                          width={32}
-                          height={32}
-                          className="mt-1 h-8 w-8 shrink-0 rounded-full border border-line bg-brand-soft object-cover"
-                        />
+                      {!isUser && character && (
+                        <CharacterAvatar character={character} size={32} />
                       )}
                       <div className="max-w-[78%]">
                         {!isUser && message.tool_code && (
@@ -835,13 +1041,9 @@ export default function Home() {
 
               {sending && (
                 <div className="flex items-start gap-2">
-                  <Image
-                    src={avatar}
-                    alt=""
-                    width={32}
-                    height={32}
-                    className="mt-1 h-8 w-8 shrink-0 rounded-full border border-line bg-brand-soft object-cover"
-                  />
+                  {character && (
+                    <CharacterAvatar character={character} size={32} />
+                  )}
                   <div className="rounded-2xl rounded-tl-md border border-line bg-card px-4 py-3.5">
                     <span className="flex gap-1">
                       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:-0.2s]" />
@@ -863,13 +1065,13 @@ export default function Home() {
                   onChange={(event) => setInput(event.target.value)}
                   onKeyDown={handleKeyDown}
                   rows={2}
-                  disabled={!session || chatLoading}
+                  disabled={chatLoading}
                   placeholder={`和${character.name}说点什么…`}
                   className="max-h-32 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-ink outline-none placeholder:text-muted disabled:cursor-not-allowed"
                 />
                 <button
                   type="submit"
-                  disabled={sending || !input.trim() || !session || chatLoading}
+                  disabled={sending || !input.trim() || chatLoading}
                   className="rounded-xl bg-brand px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-brand-strong disabled:bg-line disabled:text-muted"
                 >
                   {sending ? "发送中" : "发送"}

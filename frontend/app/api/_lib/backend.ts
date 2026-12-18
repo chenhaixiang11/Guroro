@@ -1,16 +1,35 @@
 /** 服务端转发工具：浏览器只访问同源 /api/*，后端地址仅服务端可见。 */
 
+import { headers } from "next/headers";
+
 const BACKEND_BASE_URL =
   process.env.BACKEND_BASE_URL ?? "http://127.0.0.1:8000";
+
+/** 读取当前请求的 Authorization，取不到时返回 null，不影响正常转发。 */
+export async function currentAuthorization(): Promise<string | null> {
+  try {
+    const store = await headers();
+    return store.get("authorization");
+  } catch {
+    return null;
+  }
+}
 
 export async function forward(
   path: string,
   init?: RequestInit,
 ): Promise<Response> {
   try {
+    const authorization = await currentAuthorization();
+    const outboundHeaders = new Headers(init?.headers);
+    if (authorization) {
+      outboundHeaders.set("authorization", authorization);
+    }
+
     const response = await fetch(`${BACKEND_BASE_URL}${path}`, {
       cache: "no-store",
       ...init,
+      headers: outboundHeaders,
     });
 
     if (response.status === 204) {

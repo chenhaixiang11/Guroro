@@ -40,11 +40,17 @@ STYLE_CONFIG: dict[str, dict] = {
 _SOFT_WORDS = ("呀", "呢", "哦", "啦", "哟", "嘛", "~", "～")
 _EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
 
+# 旧版本追加过的风格固定句，仅用于清洗历史消息，不再写入新回复
 _STYLE_SUFFIX: dict[str, str] = {
     "gentle": " 还想再聊聊吗？",
     "humorous": " 开个小玩笑，内容可没打折哦～",
     "lively": " 说得我都兴奋起来啦！",
 }
+
+
+def style_suffix(style: str) -> str:
+    """风格固定追加句；用于上下文清洗，避免模型模仿复读。"""
+    return _STYLE_SUFFIX.get(style, "")
 
 
 def _strip_questions(text: str) -> str:
@@ -69,12 +75,20 @@ def _limit_length(text: str, limit: int) -> str:
     return clipped.rstrip("，、；") + "。"
 
 
-def apply_style(text: str, style: str, *, limit_length: bool = True) -> str:
-    """纯函数：按风格调整措辞与句长，返回文本中的事实与数值保持不变。"""
+def apply_style(
+    text: str, style: str, *, limit_length: bool = True, english: bool = False
+) -> str:
+    """纯函数：按风格调整措辞与句长，返回文本中的事实与数值保持不变。
+
+    english=True 表示用户规则要求用英语回答：此时跳过会追加中文语气句、
+    中文标点的风格加工，避免破坏语言要求。
+    """
     if style not in STYLE_CONFIG:
         raise ValueError(f"情感风格 {style} 不存在")
     result = text.strip()
     if not result:
+        return result
+    if english:
         return result
 
     if style == "cold":
@@ -91,13 +105,9 @@ def apply_style(text: str, style: str, *, limit_length: bool = True) -> str:
         return result
 
     if style == "gentle":
-        result = result.replace("！", "。").replace("!", "。")
-        if STYLE_CONFIG["gentle"]["follow_up"] and not result.endswith("？"):
-            result += _STYLE_SUFFIX["gentle"]
-        return result
+        return result.replace("！", "。").replace("!", "。")
 
     if style == "humorous":
-        return result + _STYLE_SUFFIX["humorous"]
+        return result
 
-    result = result.replace("。", "！")
-    return result + _STYLE_SUFFIX["lively"]
+    return result.replace("。", "！")

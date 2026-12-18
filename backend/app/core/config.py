@@ -13,9 +13,13 @@ class Settings:
     """运行时配置。"""
 
     database_path: str = os.getenv("DATABASE_PATH", "data/companion.db")
+    secret_key: str = os.getenv("SECRET_KEY", "")
     llm_api_key: str = os.getenv("LLM_API_KEY", "")
-    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
-    llm_model: str = os.getenv("LLM_MODEL", "glm-4-flash")
+    llm_base_url: str = os.getenv(
+        "LLM_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"
+    )
+    llm_model: str = os.getenv("LLM_MODEL", "doubao-seed-2-2-turbo-261215")
+    llm_thinking: str = os.getenv("LLM_THINKING", "")
 
 
 settings = Settings()

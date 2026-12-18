@@ -6,8 +6,14 @@ from datetime import datetime
 from app.core.providers import CloudAPIProvider, ProviderError
 from app.core.styles import STYLE_CONFIG
 from app.models.database import connection
-from app.services.character_voice import with_reply_suffix
-from app.services.memory_service import describe_memories, recent_memories
+from app.services.character_voice import dedupe_repetition, with_reply_suffix
+from app.services.memory_service import (
+    describe_memories,
+    describe_rules,
+    recent_memories,
+    rule_memories,
+    wants_english,
+)
 from app.services.tool_registry import TOOL_REGISTRY
 
 
@@ -33,13 +39,16 @@ def _time_hint() -> str:
 
 
 def _generate_greeting(
-    character: dict, emotion_style: str, memories: list[dict]
+    character: dict, emotion_style: str, memories: list[dict], rules: list[dict]
 ) -> str:
     """按人设与当前风格现写开场白；云端失败时回退人设卡默认开场白。"""
     style_name = STYLE_CONFIG[emotion_style]["name"]
     memory_hint = describe_memories(memories, limit=2)
-    system_prompt = (
-        f"你是{character['name']}。人设：{character['persona']}。"
+    profile = str(character["profile"] or "").strip()
+    system_prompt = f"你是{character['name']}。人设：{character['persona']}。"
+    if profile:
+        system_prompt += f"角色设定：{profile}。"
+    system_prompt += (
         "现在用户刚打开和你的聊天窗口，请写一句自然、口语化的开场白。"
         "硬性要求：不要自我介绍；不要出现“今天过得怎么样”“最近怎么样”“想聊点什么”"
         "这类套话；称呼对方为“你”，不用“您”。"
@@ -47,6 +56,9 @@ def _generate_greeting(
         f"再顺势关心一下对方；语气符合「{style_name}」风格，"
         "只输出开场白本身，不超过两句、50 字以内。"
     )
+    rule_clause = describe_rules(rules)
+    if rule_clause:
+        system_prompt += f"以下是用户设定的长期规则：{rule_clause}。"
     user_prompt = (
         f"{_time_hint()}。请随机想象你此刻正在做的一件小事，"
         "开场白要具体、不要模板化。"
@@ -57,7 +69,9 @@ def _generate_greeting(
             "不要复述成清单或硬凑。"
         )
     try:
-        greeting = CloudAPIProvider(timeout=20.0, temperature=0.95).generate(
+        greeting = CloudAPIProvider(
+            timeout=20.0, temperature=0.95, max_tokens=120
+        ).generate(
             [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -69,13 +83,16 @@ def _generate_greeting(
     if not greeting:
         greeting = character["greeting"]
 
-    greeting = greeting.replace("您", "你")
+    greeting = dedupe_repetition(greeting.replace("您", "你"))
     return with_reply_suffix(
-        greeting, character["reply_suffix"], bool(character["suffix_enabled"])
+        greeting,
+        character["reply_suffix"],
+        bool(character["suffix_enabled"]) and not wants_english(rules),
     )
 
 
 def create_session(
+    user_id: int,
     character_id: int,
     tool_code: str | None,
     emotion_style: str | None,
@@ -83,9 +100,10 @@ def create_session(
     """校验通过后建会话并写入开场白；错误用 LookupError(404) / ValueError(422) 表达。"""
     with connection() as conn:
         character = conn.execute(
-            "SELECT id, code, name, persona, catchphrase, reply_suffix, suffix_enabled, "
-            "default_style, tools, greeting FROM characters WHERE id = ?",
-            (character_id,),
+            "SELECT id, code, name, persona, profile, catchphrase, reply_suffix, suffix_enabled, "
+            "default_style, tools, greeting FROM characters "
+            "WHERE id = ? AND (user_id IS NULL OR user_id = ?)",
+            (character_id, user_id),
         ).fetchone()
     if character is None:
         raise LookupError(f"角色 {character_id} 不存在")
@@ -108,14 +126,19 @@ def create_session(
             f"情感风格 {emotion_style} 不存在，可用取值：{_available(STYLE_CONFIG)}"
         )
 
-    greeting = _generate_greeting(character, emotion_style, recent_memories(5))
+    greeting = _generate_greeting(
+        character,
+        emotion_style,
+        recent_memories(user_id, character_id, 5),
+        rule_memories(user_id, character_id),
+    )
 
     now = _now()
     with connection() as conn:
         cursor = conn.execute(
-            "INSERT INTO sessions (character_id, active_tool, emotion_style, title, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (character_id, tool_code, emotion_style, f"和 {character['name']} 的聊天", now, now),
+            "INSERT INTO sessions (user_id, character_id, active_tool, emotion_style, title, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, character_id, tool_code, emotion_style, f"和 {character['name']} 的聊天", now, now),
         )
         session_id = cursor.lastrowid
         conn.execute(
@@ -134,23 +157,28 @@ def create_session(
     }
 
 
-def list_sessions() -> list[dict]:
-    """历史会话，按 updated_at 倒序。"""
+def list_sessions(user_id: int) -> list[dict]:
+    """当前用户真正聊过的会话，按 updated_at 倒序；只有开场白的草稿不展示。"""
     with connection() as conn:
         rows = conn.execute(
             "SELECT s.id, s.character_id, c.name AS character_name, s.title, "
             "s.active_tool, s.emotion_style, s.created_at, s.updated_at "
             "FROM sessions s JOIN characters c ON c.id = s.character_id "
-            "ORDER BY s.updated_at DESC, s.id DESC"
+            "WHERE s.user_id = ? AND EXISTS ("
+            "  SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user'"
+            ") "
+            "ORDER BY s.updated_at DESC, s.id DESC",
+            (user_id,),
         ).fetchall()
     return [dict(row) for row in rows]
 
 
-def list_messages(session_id: int) -> list[dict]:
-    """会话全部消息，按 created_at 倒序（最新在前）。"""
+def list_messages(user_id: int, session_id: int) -> list[dict]:
+    """会话全部消息，按 created_at 倒序（最新在前）；非本人会话按不存在处理。"""
     with connection() as conn:
         exists = conn.execute(
-            "SELECT 1 FROM sessions WHERE id = ?", (session_id,)
+            "SELECT 1 FROM sessions WHERE id = ? AND user_id = ?",
+            (session_id, user_id),
         ).fetchone()
         if exists is None:
             raise LookupError(f"会话 {session_id} 不存在")
@@ -162,33 +190,44 @@ def list_messages(session_id: int) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def delete_session(session_id: int) -> None:
-    """删除会话，级联删除消息与工具调用记录。"""
+def delete_session(user_id: int, session_id: int) -> None:
+    """删除本人会话，级联删除消息与工具调用记录。"""
     with connection() as conn:
-        cursor = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        cursor = conn.execute(
+            "DELETE FROM sessions WHERE id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
         if cursor.rowcount == 0:
             raise LookupError(f"会话 {session_id} 不存在")
 
 
 def update_session(
+    user_id: int,
     session_id: int,
     tool_code: str | None,
     emotion_style: str | None,
+    title: str | None = None,
 ) -> dict:
-    """切换当前工具或风格，返回更新后的会话。"""
-    if tool_code is None and emotion_style is None:
-        raise ValueError("tool_code 与 emotion_style 至少传一个")
+    """切换当前工具、风格或修改标题，返回更新后的会话；非本人会话按不存在处理。"""
+    if tool_code is None and emotion_style is None and title is None:
+        raise ValueError("tool_code、emotion_style 与 title 至少传一个")
 
     with connection() as conn:
         session = conn.execute(
             "SELECT s.id, s.character_id, c.name AS character_name, s.title, "
             "s.active_tool, s.emotion_style, s.created_at, s.updated_at, c.tools "
             "FROM sessions s JOIN characters c ON c.id = s.character_id "
-            "WHERE s.id = ?",
-            (session_id,),
+            "WHERE s.id = ? AND s.user_id = ?",
+            (session_id, user_id),
         ).fetchone()
     if session is None:
         raise LookupError(f"会话 {session_id} 不存在")
+
+    new_title = session["title"]
+    if title is not None:
+        new_title = title.strip()
+        if not new_title:
+            raise ValueError("会话名称不能为空")
 
     mounted = json.loads(session["tools"])
     if tool_code is not None:
@@ -209,16 +248,16 @@ def update_session(
     now = _now()
     with connection() as conn:
         conn.execute(
-            "UPDATE sessions SET active_tool = ?, emotion_style = ?, updated_at = ? "
-            "WHERE id = ?",
-            (active_tool, style, now, session_id),
+            "UPDATE sessions SET active_tool = ?, emotion_style = ?, title = ?, "
+            "updated_at = ? WHERE id = ?",
+            (active_tool, style, new_title, now, session_id),
         )
 
     return {
         "id": session_id,
         "character_id": session["character_id"],
         "character_name": session["character_name"],
-        "title": session["title"],
+        "title": new_title,
         "active_tool": active_tool,
         "emotion_style": style,
         "created_at": session["created_at"],
