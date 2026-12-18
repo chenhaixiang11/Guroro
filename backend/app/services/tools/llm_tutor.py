@@ -45,5 +45,6 @@ def run(message: str) -> dict:
     return {
         "params": {"message": message},
         "result": {"answer": hint, "kind": "hint"},
-        "answer": hint,
+        # 未命中确定性知识点时不直接回复，交给聊天模型自然作答
+        "answer": "",
     }

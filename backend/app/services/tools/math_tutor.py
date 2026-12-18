@@ -2,10 +2,11 @@
 
 import ast
 import re
-from math import isqrt
+from math import isfinite, isqrt
 
 _QUADRATIC = re.compile(r"([+-]?\d*)x(?:\^2|²)(?:([+-]\d*)x)?([+-]\d+)=0")
 _EXPRESSION = re.compile(r"[\d(][\d+\-*/().\s]*")
+MAX_EXPRESSION_LENGTH = 100
 
 _ALLOWED_NODES = (
     ast.Expression,
@@ -16,7 +17,6 @@ _ALLOWED_NODES = (
     ast.Sub,
     ast.Mult,
     ast.Div,
-    ast.Pow,
     ast.USub,
     ast.UAdd,
 )
@@ -35,6 +35,9 @@ def _factor_term(root: int) -> str:
 
 
 def _solve_quadratic(expression: str, a: int, b: int, c: int) -> dict:
+    if a == 0:
+        answer = f"{expression} 的 x² 系数为 0，不是一元二次方程，换一个 a≠0 的方程我来解。"
+        return {"answer": answer, "kind": "quadratic", "delta": None, "roots": []}
     delta = b * b - 4 * a * c
     if delta < 0:
         answer = f"方程 {expression} 的判别式 Δ={delta} 小于 0，没有实数根。"
@@ -72,11 +75,15 @@ def _solve_quadratic(expression: str, a: int, b: int, c: int) -> dict:
 
 
 def _calc(expression: str) -> dict:
+    if len(expression) > MAX_EXPRESSION_LENGTH:
+        raise ValueError("算式太长")
     node = ast.parse(expression, mode="eval")
     for sub_node in ast.walk(node):
         if not isinstance(sub_node, _ALLOWED_NODES):
             raise ValueError("只支持加减乘除、括号与数字")
     value = eval(compile(node, "<math>", "eval"), {"__builtins__": {}}, {})
+    if isinstance(value, float) and not isfinite(value):
+        raise ValueError("结果超出可计算范围")
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     return {
@@ -102,7 +109,7 @@ def run(message: str) -> dict:
         if re.search(r"[+\-*/]", expression) and re.search(r"\d", expression):
             try:
                 result = _calc(expression)
-            except (ValueError, SyntaxError, ZeroDivisionError) as exc:
+            except (ValueError, SyntaxError, ZeroDivisionError, OverflowError) as exc:
                 result = {"answer": f"这个算式我算不出来：{exc}", "kind": "arithmetic"}
             return {
                 "params": {"expression": expression},
@@ -110,11 +117,10 @@ def run(message: str) -> dict:
                 "answer": result["answer"],
             }
 
+    hint = "给我一个一元二次方程（例如 x²-5x+6=0）或四则算式，我来一步步算。"
     return {
         "params": {"message": message},
-        "result": {
-            "answer": "给我一个一元二次方程（例如 x²-5x+6=0）或四则算式，我来一步步算。",
-            "kind": "hint",
-        },
-        "answer": "给我一个一元二次方程（例如 x²-5x+6=0）或四则算式，我来一步步算。",
+        "result": {"answer": hint, "kind": "hint"},
+        # 未命中确定性计算时不直接回复，交给聊天模型自然作答
+        "answer": "",
     }
